@@ -358,6 +358,10 @@ def init_db():
             plaza text not null
         );
     """)
+    # Otros nombres con que CargoLink identifica a la misma persona (p.ej.
+    # "Silvana Abigail" en bookings/presupuesto vs "Silvana Rios" en la
+    # asignación de clientes), separados por coma.
+    db.execute("ALTER TABLE catalogo_desarrolladores ADD COLUMN IF NOT EXISTS otros_nombres text")
     db.execute("""
         CREATE TABLE IF NOT EXISTS catalogo_presupuesto (
             id bigint generated always as identity primary key,
@@ -1107,9 +1111,49 @@ def coincide_desarrollador(nombre_catalogo, nombre_asignado):
     iguales o si las palabras de uno son subconjunto de las del otro."""
     if not nombre_catalogo or not nombre_asignado:
         return False
-    a = set(normalizar(nombre_catalogo).split())
-    b = set(normalizar(nombre_asignado).split())
-    return bool(a) and bool(b) and (a <= b or b <= a)
+    # Además, "Otros nombres" del catálogo (Catálogos → Desarrolladores):
+    # la misma persona con nombres que no se contienen entre sí, p.ej.
+    # "Silvana Abigail" (bookings) y "Silvana Rios" (asignación de clientes).
+    alias = _alias_desarrolladores()
+    lado_a = alias.get(normalizar(nombre_catalogo), {normalizar(nombre_catalogo)})
+    lado_b = alias.get(normalizar(nombre_asignado), {normalizar(nombre_asignado)})
+    for x in lado_a:
+        a = set(x.split())
+        for y in lado_b:
+            b = set(y.split())
+            if a and b and (a <= b or b <= a):
+                return True
+    return False
+
+
+_CACHE_ALIAS_DESARROLLADORES = {"t": 0.0, "mapa": {}}
+
+
+def _alias_desarrolladores():
+    """{nombre normalizado: {todos los nombres de esa persona}} armado con
+    catalogo_desarrolladores.otros_nombres. Se refresca cada 60 s; si la
+    base no responde, se usa el último mapa (o vacío)."""
+    ahora = time.time()
+    if ahora - _CACHE_ALIAS_DESARROLLADORES["t"] < 60:
+        return _CACHE_ALIAS_DESARROLLADORES["mapa"]
+    mapa = {}
+    try:
+        db = get_db()
+        try:
+            filas = db.execute(
+                "SELECT desarrollador, otros_nombres FROM catalogo_desarrolladores "
+                "WHERE otros_nombres IS NOT NULL AND otros_nombres <> ''"
+            ).fetchall()
+        finally:
+            db.close()
+        for f in filas:
+            grupo = {normalizar(f["desarrollador"])} | {normalizar(n) for n in f["otros_nombres"].split(",") if n.strip()}
+            for n in grupo:
+                mapa[n] = mapa.get(n, set()) | grupo
+    except Exception:
+        mapa = _CACHE_ALIAS_DESARROLLADORES["mapa"]
+    _CACHE_ALIAS_DESARROLLADORES.update(t=ahora, mapa=mapa)
+    return mapa
 
 
 def json_para_js(datos):
@@ -7761,7 +7805,7 @@ def construir_cliente_detalle_crm(folio, plazas_permitidas=None, vendedor_forzad
     if vendedores_permitidos is not None and normalizar(cliente["vendedor"]) not in {normalizar(v) for v in vendedores_permitidos}:
         db.close()
         return None
-    if desarrollador_forzado and normalizar(cliente["desarrollador"]) != normalizar(desarrollador_forzado):
+    if desarrollador_forzado and not coincide_desarrollador(desarrollador_forzado, cliente["desarrollador"]):
         db.close()
         return None
     if desarrolladores_permitidos is not None and not any(
@@ -15053,11 +15097,12 @@ def catalogo_desarrolladores():
     if request.method == "POST":
         desarrollador = request.form.get("desarrollador", "").strip()
         plaza = request.form.get("plaza", "").strip()
+        otros_nombres = ", ".join(n.strip() for n in request.form.get("otros_nombres", "").split(",") if n.strip()) or None
         if not desarrollador or not plaza:
             flash("Desarrollador y Plaza son obligatorios.")
         else:
             try:
-                db.execute("INSERT INTO catalogo_desarrolladores (desarrollador, plaza) VALUES (%s, %s)", (desarrollador, plaza))
+                db.execute("INSERT INTO catalogo_desarrolladores (desarrollador, plaza, otros_nombres) VALUES (%s, %s, %s)", (desarrollador, plaza, otros_nombres))
                 db.commit()
             except psycopg.errors.UniqueViolation:
                 db.rollback()
@@ -15077,15 +15122,17 @@ def catalogo_desarrolladores_editar(fila_id):
     if request.method == "POST":
         desarrollador = request.form.get("desarrollador", "").strip()
         plaza = request.form.get("plaza", "").strip()
+        otros_nombres = ", ".join(n.strip() for n in request.form.get("otros_nombres", "").split(",") if n.strip()) or None
         if not desarrollador or not plaza:
             flash("Desarrollador y Plaza son obligatorios.")
         else:
             try:
                 db.execute(
-                    "UPDATE catalogo_desarrolladores SET desarrollador = %s, plaza = %s WHERE id = %s",
-                    (desarrollador, plaza, fila_id),
+                    "UPDATE catalogo_desarrolladores SET desarrollador = %s, plaza = %s, otros_nombres = %s WHERE id = %s",
+                    (desarrollador, plaza, otros_nombres, fila_id),
                 )
                 db.commit()
+                _CACHE_ALIAS_DESARROLLADORES["t"] = 0.0  # que el cambio aplique de inmediato
             except psycopg.errors.UniqueViolation:
                 db.rollback()
                 flash("Ese Desarrollador ya existe en el catálogo.")

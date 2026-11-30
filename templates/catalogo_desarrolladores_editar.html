@@ -15,7 +15,12 @@
             <label for="plaza">Plaza</label>
             <input type="text" id="plaza" name="plaza" value="{{ fila.plaza }}" required>
           </div>
+          <div class="field" style="flex: 2;">
+            <label for="otros_nombres">Otros nombres en CargoLink (opcional)</label>
+            <input type="text" id="otros_nombres" name="otros_nombres" value="{{ fila.otros_nombres or '' }}" placeholder="Ej. Silvana Rios, separados por coma">
+          </div>
         </div>
+        <p class="hint">Si CargoLink nombra distinto a esta persona en la asignación de clientes o en bookings, escribe aquí esos nombres: el CRM los tratará como la misma persona (clientes, contactos y cotizaciones).</p>
         <button type="submit">Guardar cambios</button>
         <a class="btn secondary" href="{{ url_for('catalogo_desarrolladores') }}">Cancelar</a>
       </form>

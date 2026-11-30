@@ -15,6 +15,10 @@
             <label for="plaza">Plaza</label>
             <input type="text" id="plaza" name="plaza" required>
           </div>
+          <div class="field" style="flex: 2;">
+            <label for="otros_nombres">Otros nombres en CargoLink (opcional)</label>
+            <input type="text" id="otros_nombres" name="otros_nombres" placeholder="Separados por coma">
+          </div>
         </div>
         <button type="submit">Agregar</button>
       </form>
@@ -25,12 +29,13 @@
       {% if filas %}
       <table>
         <thead>
-          <tr><th>Desarrollador</th><th>Plaza</th><th></th></tr>
+          <tr><th>Desarrollador</th><th>Otros nombres</th><th>Plaza</th><th></th></tr>
         </thead>
         <tbody>
           {% for fila in filas %}
           <tr>
             <td>{{ fila.desarrollador }}</td>
+            <td>{{ fila.otros_nombres or "—" }}</td>
             <td>{{ fila.plaza }}</td>
             <td class="actions">
               <a class="btn small secondary" href="{{ url_for('catalogo_desarrolladores_editar', fila_id=fila.id) }}">Editar</a>
