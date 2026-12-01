@@ -3570,6 +3570,7 @@ def usuario_puede_ver_cotizacion(db, cliente_folio, cotizacion_id=None):
         if (
             vendedor_forzado is None and desarrollador_forzado is None
             and vendedores_permitidos is None and desarrolladores_permitidos is None
+            and plazas_permitidas is None
         ) or cotizacion_id is None:
             return True
         fila_creador = db.execute("""
@@ -3594,6 +3595,17 @@ def usuario_puede_ver_cotizacion(db, cliente_folio, cotizacion_id=None):
             return False
         if desarrolladores_permitidos is not None and identidad_creador not in {normalizar(d) for d in desarrolladores_permitidos}:
             return False
+        if plazas_permitidas is not None:
+            # Mismo criterio que el listado: la plaza del prospecto es la de
+            # quien lo creó (vendedor o desarrollador del catálogo).
+            fila_plaza = db.execute("""
+                SELECT coalesce(
+                    (SELECT plaza FROM catalogo_vendedores WHERE upper(trim(vendedor)) = %s LIMIT 1),
+                    (SELECT plaza FROM catalogo_desarrolladores WHERE upper(trim(desarrollador)) = %s LIMIT 1)
+                ) AS plaza
+            """, (identidad_creador, identidad_creador)).fetchone()
+            if not fila_plaza or fila_plaza["plaza"] not in plazas_permitidas:
+                return False
         return True
     if (
         plazas_permitidas is None and not vendedor_forzado and not desarrollador_forzado
@@ -8547,6 +8559,12 @@ def construir_cotizaciones_crm(
                 or plaza_por_desarrollador.get(normalizar(identidad_creador))
                 or "#N/D"
             )
+            # Un usuario limitado por plaza (p.ej. Angélica Coronado, solo
+            # Monterrey) tampoco debe ver prospectos de otras plazas: la plaza
+            # del prospecto es la de quien lo creó. Antes los prospectos no se
+            # filtraban por plaza y le aparecían los de toda la empresa.
+            if plazas_permitidas is not None and plaza not in plazas_permitidas and not (es_creador_extra or es_creacion_propia):
+                continue
 
         contacto_texto = f"{r['contacto_nombre']} {r['contacto_apellido'] or ''}".strip() if r["contacto_id"] else ""
 
