@@ -3459,10 +3459,16 @@ def creador_extra_cotizaciones_usuario():
     No tiene que ser un vendedor del catálogo. Se configura junto con
     "Solo ver su información" en Catálogos → Visualización de Plazas.
     None si no aplica (incluye el caso de administradores, que ya ven
-    todo)."""
-    if not vendedor_forzado_usuario():
+    todo). Aplica también a usuarios restringidos solo por plaza (p.ej. un
+    Team Leader de Guadalajara que debe ver todo lo que cotiza su Sales
+    Support, aunque sea para clientes de otras plazas) — no solo a quien
+    tiene "Solo ver su información". En Inicio/Resultados no cambia nada:
+    ahí se usa creador_extra_para_vendedor(), que sigue exigiendo ese
+    candado, así que no se le suman cotizaciones ajenas a sus números."""
+    p = permisos_frescos_usuario()
+    if p.get("es_admin"):
         return None
-    return permisos_frescos_usuario().get("cotizaciones_creador_extra") or None
+    return p.get("cotizaciones_creador_extra") or None
 
 
 def creador_extra_para_vendedor(vendedor):
@@ -9274,19 +9280,28 @@ def construir_detalle_resultados_mes(
 
     # ---- Tablas de cotizaciones creadas el mes, por estatus actual ----
     creador_extra_lower = creador_extra_cotizaciones.lower() if creador_extra_cotizaciones else None
+    # Mismo criterio que construir_inicio_crm: lo que registra la persona
+    # configurada como "creador extra" del usuario en sesión (p.ej. Claudia
+    # Castro para Fabiola Retana) se ve siempre, aunque sea un prospecto.
+    try:
+        creador_visible = creador_extra_cotizaciones_usuario()
+    except Exception:
+        creador_visible = None
+    creador_visible_lower = creador_visible.lower() if creador_visible else None
     cotizaciones_por_estatus = {"vigente": [], "vencido": [], "ganada": [], "perdida": []}
     for r in cotizaciones_raw:
         es_creador_extra = bool(
             creador_extra_lower and r["creador_correo"] and r["creador_correo"].lower() == creador_extra_lower
         )
+        es_visible_extra = bool(creador_visible_lower and (r["creador_correo"] or "").lower() == creador_visible_lower)
         if not es_creador_extra:
             if r["cliente_folio"] is not None:
                 plaza = plaza_por_vendedor.get(normalizar(r["cliente_vendedor"]), "#N/D")
             else:
                 plaza = None
-            if plazas_permitidas is not None and plaza not in plazas_permitidas:
+            if plazas_permitidas is not None and plaza not in plazas_permitidas and not es_visible_extra:
                 continue
-            if plaza_filtro and plaza != plaza_filtro:
+            if plaza_filtro and plaza != plaza_filtro and not es_visible_extra:
                 continue
         # El vendedor asociado a la cuenta que creó la cotización (Catálogos
         # → Visualización de Plazas) manda sobre la firma capturada o el
@@ -9378,6 +9393,7 @@ def construir_inicio_crm(
     periodo, fecha_inicio, fecha_fin, plaza_filtro, vendedor_filtro, plazas_permitidas=None, db=None,
     creador_extra_cotizaciones=None, desarrollador_filtro=None,
     vendedores_permitidos=None, desarrolladores_permitidos=None,
+    creador_visible=None,
 ):
     """Dashboard de CRM → Inicio: actividad de cotización (crm_cotizaciones)
     y de cierre (reporte_bookings) del periodo elegido, comparada contra el
@@ -9582,6 +9598,20 @@ def construir_inicio_crm(
     # autorizadas (ver crm_tarea_autorizar) — una tarea capturada pero sin
     # autorizar no suma todavía.
     usuario_id_actual = session.get("usuario_id")
+    # creador_visible: correo de alguien cuyas cotizaciones y tareas este
+    # usuario ve siempre, sin importar plaza (p.ej. Fabiola Retana ve lo que
+    # registra su Sales Support Claudia Castro, aunque sea un prospecto sin
+    # plaza). A diferencia de creador_extra_cotizaciones, NO se le atribuye
+    # a quien mira: conserva la identidad de quien lo creó.
+    if creador_visible is None:
+        try:
+            creador_visible = creador_extra_cotizaciones_usuario()
+        except Exception:
+            creador_visible = None
+    creador_visible_lower = creador_visible.lower() if creador_visible else None
+    # Personas fuera del catálogo (p.ej. Sales Support) con actividad visible
+    # para este usuario: se agregan al selector de persona.
+    identidades_con_actividad = {}
     filas_tarea = []
     filas_tarea_pendiente = []
     for r in tareas_autorizadas:
@@ -9601,11 +9631,13 @@ def construir_inicio_crm(
         # desarrollador), la del vendedor de la tarea.
         plaza = plaza_por_vendedor.get(identidad) or plaza_por_vendedor.get(normalizar(r["vendedor"] or ""), "#N/D")
         es_creacion_propia = bool(usuario_id_actual and str(r["creado_por_user_id"] or "") == str(usuario_id_actual))
-        if not es_creacion_propia:
+        es_visible_extra = bool(creador_visible_lower and (r["creador_correo"] or "").lower() == creador_visible_lower)
+        if not (es_creacion_propia or es_visible_extra):
             if plazas_permitidas is not None and plaza not in plazas_permitidas:
                 continue
             if plaza_filtro and plaza != plaza_filtro:
                 continue
+        identidades_con_actividad.setdefault(identidad, identidad_mostrar)
         if vendedor_filtro_norm and identidad != vendedor_filtro_norm:
             continue
         if desarrollador_filtro_norm and identidad != desarrollador_filtro_norm:
@@ -9642,14 +9674,15 @@ def construir_inicio_crm(
         # prospectos le desaparecían de Inicio/Resultados (0 cotizaciones
         # creadas aunque sí las tuviera esa semana).
         es_creacion_propia = bool(usuario_id_actual and str(r["creado_por_user_id"] or "") == str(usuario_id_actual))
+        es_visible_extra = bool(creador_visible_lower and (r["creador_correo"] or "").lower() == creador_visible_lower)
         if not (es_creador_extra or es_creacion_propia):
             if r["cliente_folio"] is not None:
                 plaza = plaza_por_vendedor.get(normalizar(r["cliente_vendedor"]), "#N/D")
             else:
                 plaza = None
-            if plazas_permitidas is not None and plaza not in plazas_permitidas:
+            if plazas_permitidas is not None and plaza not in plazas_permitidas and not es_visible_extra:
                 continue
-            if plaza_filtro and plaza != plaza_filtro:
+            if plaza_filtro and plaza != plaza_filtro and not es_visible_extra:
                 continue
         # El vendedor asociado a la cuenta que creó la cotización manda sobre
         # la firma capturada o el nombre derivado del correo — ver la nota
@@ -9659,6 +9692,8 @@ def construir_inicio_crm(
             r["creador_vendedor_asociado"] or r["creador_desarrollador_asociado"] or quitar_titulo(r["nombre_firma"]) or nombre_desde_correo(r["creador_correo"])
         )
         identidad = normalizar(identidad_mostrar)
+        if not es_creador_extra:
+            identidades_con_actividad.setdefault(identidad, identidad_mostrar)
         if es_creador_extra and vendedor_filtro_norm:
             identidad_mostrar = vendedor_filtro
             identidad = vendedor_filtro_norm
@@ -9995,6 +10030,18 @@ def construir_inicio_crm(
         and (not plaza_filtro or r["plaza"] == plaza_filtro)
         and (vendedores_permitidos_norm is None or normalizar(r["vendedor"]) in vendedores_permitidos_norm)
     })
+    # + personas fuera del catálogo con actividad visible para este usuario
+    # (p.ej. Sales Support como Claudia Castro): sin esto nadie podía
+    # elegirlas en el filtro aunque sus cotizaciones sí se contaran.
+    en_catalogo = {normalizar(r["vendedor"]) for r in vendedores_catalogo if r["vendedor"]} | {
+        normalizar(r["desarrollador"]) for r in desarrolladores_catalogo if r["desarrollador"]
+    }
+    extras = sorted({
+        nombre for clave, nombre in identidades_con_actividad.items()
+        if clave and clave not in en_catalogo and nombre and nombre != "#N/D"
+        and vendedores_permitidos_norm is None
+    })
+    vendedores_opciones = vendedores_opciones + [n for n in extras if n not in vendedores_opciones]
     desarrolladores_opciones = sorted({
         r["desarrollador"] for r in desarrolladores_catalogo
         if r["desarrollador"] and (plazas_permitidas is None or r["plaza"] in plazas_permitidas)
