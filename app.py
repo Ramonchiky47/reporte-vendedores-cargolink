@@ -12095,7 +12095,10 @@ def pricing():
         LEFT JOIN catalogo_operativos op ON op.id = s.operativo_asignado_id
         WHERE (s.creado_en AT TIME ZONE 'America/Mexico_City') >= %s
           AND (s.creado_en AT TIME ZONE 'America/Mexico_City') < %s
-        ORDER BY (s.estado = 'Solicitud') DESC, (s.estado = 'En proceso') DESC, s.creado_en DESC
+        -- Pendientes (Solicitud y En proceso) juntas y por fecha: antes una
+        -- "En proceso" se iba al final de todas las "Solicitud" y parecía
+        -- que había desaparecido al asignarle operativo.
+        ORDER BY (s.estado IN ('Solicitud', 'En proceso')) DESC, s.creado_en DESC
     """, (fecha_inicio_mes, fecha_fin_mes_excl)).fetchall()
     db.close()
     filas = agregar_estatus_cotizacion_solicitudes(filas)
