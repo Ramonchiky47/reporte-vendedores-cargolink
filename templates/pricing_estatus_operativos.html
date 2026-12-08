@@ -39,6 +39,14 @@
   .eo-dias { font-weight: 700; }
   .eo-dias.rojo { color: #991b1b; } .eo-dias.ambar { color: #b45309; }
   .eo-chip { display: inline-block; font-size: .68rem; font-weight: 700; padding: .1rem .45rem; border-radius: 99px; background: #e2e8f0; color: #334155; text-transform: uppercase; }
+  .eo-bulk { display: flex; flex-wrap: wrap; gap: .6rem 1rem; align-items: center; padding: .6rem 1.1rem; background: #f8fafc; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .eo-bulk__n { font-weight: 700; font-size: .88rem; min-width: 150px; }
+  .eo-bulk__lbl { display: flex; gap: .45rem; align-items: center; font-size: .85rem; font-weight: 600; }
+  .eo-bulk select { font: inherit; font-size: .85rem; padding: .35rem .5rem; border: 1px solid var(--border); border-radius: 7px; }
+  .eo-sel-fila { cursor: pointer; }
+  .eo-sel-fila:hover td { background: #f8fafc; }
+  .eo-sel-fila.sel td { background: #e0f2fe; }
+  .eo-check, #eo-todas { width: 17px; height: 17px; cursor: pointer; }
   .eo-chip.perdida { background: var(--danger-wash); color: var(--danger-dark); } .eo-chip.ganada { background: var(--ok-wash); color: var(--ok); }
 </style>
 {% endblock %}
@@ -113,13 +121,26 @@
   </section>
 
   <section class="eo-card" style="flex: 2 1 560px; min-width: 0;">
-    <div class="eo-cab"><h2>Pendientes por antigüedad</h2><span>Las más antiguas primero · asigna un operativo para que tengan dueño</span></div>
+    <div class="eo-cab"><h2>Pendientes por antigüedad</h2><span>Las más antiguas primero · selecciona filas para asignarles operativo</span></div>
+    <form id="eo-form-varias" method="post" action="{{ url_for('pricing_asignar_operativo_varias') }}" class="eo-bulk">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="volver" value="{{ request.full_path }}">
+      <span class="eo-bulk__n" id="eo-bulk-n">Ninguna seleccionada</span>
+      <label class="eo-bulk__lbl">Asignar a
+        <select name="operativo_asignado_id" id="eo-bulk-op" required>
+          <option value="" disabled selected>Elegir operativo</option>
+          {% for o in operativos %}<option value="{{ o.id }}">{{ o.nombre_operativo }}</option>{% endfor %}
+        </select></label>
+      <button type="submit" class="btn small" id="eo-bulk-btn" disabled>Asignar</button>
+      <button type="button" class="btn small secondary" id="eo-bulk-limpiar" disabled>Limpiar selección</button>
+    </form>
     <div class="eo-scroll" style="max-height: 460px; overflow-y: auto;">
-    <table class="eo-tabla">
-      <thead><tr><th>Referencia</th><th>Tipo</th><th>Solicitó</th><th class="num">Antigüedad</th><th>Cotización</th><th>Operativo</th></tr></thead>
+    <table class="eo-tabla" id="eo-tabla-pend">
+      <thead><tr><th style="width: 36px;"><input type="checkbox" id="eo-todas" aria-label="Seleccionar todas"></th><th>Referencia</th><th>Tipo</th><th>Solicitó</th><th class="num">Antigüedad</th><th>Cotización</th><th>Operativo</th></tr></thead>
       <tbody>
         {% for f in pendientes %}
-        <tr>
+        <tr class="eo-sel-fila">
+          <td><input type="checkbox" name="solicitud_id" value="{{ f.id }}" form="eo-form-varias" class="eo-check" aria-label="Seleccionar {{ f.referencia }}"></td>
           <td><a href="{{ url_for('pricing_detalle', solicitud_id=f.id) }}" style="font-weight: 600;">{{ f.referencia or ('#' ~ f.id) }}</a>{% if f.cliente_nombre %}<br><small class="hint">{{ f.cliente_nombre }}</small>{% endif %}</td>
           <td>{{ f.tipo_embarque or '—' }}</td>
           <td>{{ f.creado_por or '—' }}</td>
@@ -138,7 +159,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="6" class="hint">No hay solicitudes pendientes.</td></tr>
+        <tr><td colspan="7" class="hint">No hay solicitudes pendientes.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -163,4 +184,42 @@
   </table>
   </div>
 </section>
+<script>
+(function () {
+  var tabla = document.getElementById('eo-tabla-pend');
+  if (!tabla) return;
+  var checks = Array.prototype.slice.call(tabla.querySelectorAll('.eo-check'));
+  var todas = document.getElementById('eo-todas');
+  var n = document.getElementById('eo-bulk-n');
+  var btn = document.getElementById('eo-bulk-btn');
+  var limpiar = document.getElementById('eo-bulk-limpiar');
+  var op = document.getElementById('eo-bulk-op');
+  function actualizar() {
+    var k = 0;
+    checks.forEach(function (c) { c.closest('tr').classList.toggle('sel', c.checked); if (c.checked) k++; });
+    n.textContent = k ? (k + (k === 1 ? ' seleccionada' : ' seleccionadas')) : 'Ninguna seleccionada';
+    btn.disabled = !k || !op.value;
+    limpiar.disabled = !k;
+    todas.checked = k > 0 && k === checks.length;
+    todas.indeterminate = k > 0 && k < checks.length;
+  }
+  // Clic en cualquier parte de la fila la selecciona (salvo en enlaces y en el selector individual).
+  tabla.addEventListener('click', function (e) {
+    var fila = e.target.closest('tr.eo-sel-fila');
+    if (!fila || e.target.closest('a, select, button, input, label')) return;
+    var c = fila.querySelector('.eo-check');
+    c.checked = !c.checked;
+    actualizar();
+  });
+  checks.forEach(function (c) { c.addEventListener('change', actualizar); });
+  todas.addEventListener('change', function () { checks.forEach(function (c) { c.checked = todas.checked; }); actualizar(); });
+  limpiar.addEventListener('click', function () { checks.forEach(function (c) { c.checked = false; }); actualizar(); });
+  op.addEventListener('change', actualizar);
+  document.getElementById('eo-form-varias').addEventListener('submit', function (e) {
+    var k = checks.filter(function (c) { return c.checked; }).length;
+    if (!confirm('¿Asignar ' + k + ' solicitud(es) a ' + op.options[op.selectedIndex].text + '?')) e.preventDefault();
+  });
+  actualizar();
+})();
+</script>
 {% endblock %}

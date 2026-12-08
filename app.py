@@ -12275,6 +12275,37 @@ def pricing_asignar_operativo(solicitud_id):
     return redirect(destino if destino.startswith("/pricing") else url_for("pricing_estatus_operativos"))
 
 
+@app.route("/pricing/asignar-varias", methods=["POST"])
+@pricing_required
+def pricing_asignar_operativo_varias():
+    """Asigna (o quita) el mismo operativo a varias solicitudes pendientes
+    seleccionadas en Estatus de operativos. Solo toca solicitudes todavía
+    pendientes y nunca cambia su estado."""
+    ids = [int(x) for x in request.form.getlist("solicitud_id") if x.isdigit()][:500]
+    raw = (request.form.get("operativo_asignado_id", "") or "").strip()
+    destino = request.form.get("volver", "")
+    destino = destino if destino.startswith("/pricing") else url_for("pricing_estatus_operativos")
+    if not ids:
+        flash("Selecciona al menos una solicitud.")
+        return redirect(destino)
+    db = get_db()
+    operativos = {o["id"]: o["nombre_operativo"] for o in _operativos_pricing_activos(db)}
+    operativo_id = int(raw) if raw.isdigit() and int(raw) in operativos else None
+    if raw and operativo_id is None:
+        db.close()
+        flash("Elige un operativo válido.")
+        return redirect(destino)
+    n = db.execute(
+        "UPDATE crm_solicitudes_maritimo_aereo SET operativo_asignado_id = %s "
+        "WHERE id = ANY(%s) AND estado IN ('Solicitud', 'En proceso')",
+        (operativo_id, ids),
+    ).rowcount
+    db.commit()
+    db.close()
+    flash(f"{n} solicitud(es) asignada(s) a {operativos[operativo_id]}." if operativo_id else f"Se quitó el operativo a {n} solicitud(es).")
+    return redirect(destino)
+
+
 @app.route("/pricing/<int:solicitud_id>")
 @pricing_required
 def pricing_detalle(solicitud_id):
