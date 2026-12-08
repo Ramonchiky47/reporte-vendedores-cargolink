@@ -12243,6 +12243,13 @@ def pricing_estatus_operativos():
     for r in antiguedad:
         r["pct"] = round(r["n"] * 100 / max_rango)
     cerrables = [f for f in pendientes if f.get("cotizacion_estatus_actual") in ("ganada", "perdida")]
+    # "Sin asignar" no se filtra por mes: cuenta TODO lo pendiente sin
+    # operativo, de cualquier fecha (igual que la lista de pendientes y el
+    # indicador de arriba); los operativos sí se ven por el mes elegido.
+    tabla_mes = [r for r in por_operativo(del_mes) if r["operativo"] != "Sin asignar"]
+    sin_asignar = [f for f in pendientes if not f["operativo_asignado_id"]]
+    if sin_asignar:
+        tabla_mes.append({"operativo": "Sin asignar", "todas_las_fechas": True, **resumen(sin_asignar)})
     for f in pendientes:
         f["dias"] = int(f["horas_abierta"] // 24)
 
@@ -12251,7 +12258,7 @@ def pricing_estatus_operativos():
         "pricing_estatus_operativos.html",
         meses_opciones=meses_opciones, mes_sel=mes_sel, tipo_sel=tipo_sel,
         etiqueta_mes=etiqueta_mes.get(mes_sel, mes_sel), etiqueta_ant=etiqueta_mes.get(ini_ant.strftime("%Y-%m"), ""),
-        total_mes=total_mes, tabla_mes=por_operativo(del_mes), tabla_ant=[r for r in por_operativo(del_ant) if r["operativo"] != "Sin asignar"],
+        total_mes=total_mes, tabla_mes=tabla_mes, tabla_ant=[r for r in por_operativo(del_ant) if r["operativo"] != "Sin asignar"],
         pendientes=pendientes, pendientes_sin_asignar=sum(1 for f in pendientes if not f["operativo_asignado_id"]),
         pendientes_24=sum(1 for f in pendientes if f["horas_abierta"] > 24),
         antiguedad=antiguedad, cerrables=cerrables, operativos=operativos,

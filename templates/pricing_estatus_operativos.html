@@ -78,14 +78,14 @@
 </section>
 
 <section class="eo-card">
-  <div class="eo-cab"><h2>Carga y estados por operativo</h2><span>Solicitudes creadas en {{ etiqueta_mes }}{{ (' · ' ~ tipo_sel) if tipo_sel else '' }}</span></div>
+  <div class="eo-cab"><h2>Carga y estados por operativo</h2><span>Operativos: solicitudes creadas en {{ etiqueta_mes }}{{ (' · ' ~ tipo_sel) if tipo_sel else '' }} · Sin asignar: todas las pendientes, de cualquier fecha</span></div>
   <div class="eo-scroll">
   <table class="eo-tabla">
     <thead><tr><th>Operativo</th><th class="num">Asignadas</th><th class="num">Pendientes</th><th class="num">Cotizadas</th><th class="num">Rechazadas</th><th class="num">Respuesta mediana</th><th>Contestadas en 24 h</th><th class="num">Marítimo / Aéreo</th><th class="num">Ganadas</th><th class="num">Perdidas</th></tr></thead>
     <tbody>
       {% for r in tabla_mes %}
       <tr class="{{ 'sin-asignar' if r.operativo == 'Sin asignar' else '' }}">
-        <td style="font-weight: 600;">{{ r.operativo }}</td>
+        <td style="font-weight: 600;">{{ r.operativo }}{% if r.todas_las_fechas %}<br><small style="font-weight: 500;">todas las fechas</small>{% endif %}</td>
         <td class="num">{{ r.asignadas }}</td>
         <td class="num" style="{{ 'font-weight:700' if r.pendientes else '' }}">{{ r.pendientes }}</td>
         <td class="num">{{ r.cotizadas or '—' }}</td>
