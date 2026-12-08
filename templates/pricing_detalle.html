@@ -101,14 +101,19 @@
           <form method="post" action="{{ url_for('pricing_responder', solicitud_id=fila.id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
+            <input type="hidden" name="volver" value="{{ url_for('pricing_detalle', solicitud_id=fila.id) }}">
             <div class="campo">
-              <label>Operativo asignado</label>
-              <select name="operativo_asignado_id">
-                <option value="">Sin asignar</option>
-                {% for op in operativos %}
-                <option value="{{ op.id }}" {{ 'selected' if op.id == fila.operativo_asignado_id else '' }}>{{ op.nombre_operativo }}</option>
-                {% endfor %}
-              </select>
+              <label for="pd-operativo">Operativo asignado</label>
+              <div style="display: flex; gap: .5rem; align-items: center;">
+                <select name="operativo_asignado_id" id="pd-operativo" style="flex: 1; min-width: 0;" onchange="document.getElementById('pd-guardar-op').disabled = (this.value === '{{ fila.operativo_asignado_id or '' }}');">
+                  <option value="">Sin asignar</option>
+                  {% for op in operativos %}
+                  <option value="{{ op.id }}" {{ 'selected' if op.id == fila.operativo_asignado_id else '' }}>{{ op.nombre_operativo }}</option>
+                  {% endfor %}
+                </select>
+                {# Guarda solo el operativo (sin responder ni cambiar el estado). #}
+                <button type="submit" id="pd-guardar-op" class="small secondary" formaction="{{ url_for('pricing_asignar_operativo', solicitud_id=fila.id) }}" formnovalidate disabled style="white-space: nowrap;">Guardar operativo</button>
+              </div>
             </div>
 
             <div class="campo">
