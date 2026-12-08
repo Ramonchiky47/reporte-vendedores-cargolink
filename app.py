@@ -12148,6 +12148,133 @@ def pricing():
     )
 
 
+def _operativos_pricing_activos(db, incluir_id=None):
+    return db.execute("""
+        SELECT co.id, co.nombre_operativo
+        FROM catalogo_operativos co
+        LEFT JOIN app_user_permissions p ON p.user_id = co.user_id
+        WHERE co.activo = true
+          AND (coalesce(p.es_admin, false) OR coalesce(p.puede_pricing, false) OR co.id = %s)
+        ORDER BY co.nombre_operativo
+    """, (incluir_id,)).fetchall()
+
+
+@app.route("/pricing/estatus-operativos")
+@pricing_required
+def pricing_estatus_operativos():
+    """Pricing → Estatus de operativos: carga, tiempos de respuesta y estados
+    de las solicitudes Marítimo / Aéreo por operativo asignado, más la cola
+    de pendientes (antigüedad, sin asignar, ya cerrables) y el mes anterior
+    para comparar."""
+    import statistics
+    hoy = datetime.now(TZ_LOCAL).date()
+    mes_actual = hoy.strftime("%Y-%m")
+    meses_opciones = [o for o in opciones_mes() if o["value"] <= mes_actual][::-1]
+    mes_sel = request.args.get("mes", "").strip()
+    if mes_sel not in {o["value"] for o in meses_opciones}:
+        mes_sel = mes_actual
+    tipo_sel = request.args.get("tipo", "").strip()
+    if tipo_sel not in ("Marítimo", "Aéreo"):
+        tipo_sel = ""
+    anio, mes = (int(x) for x in mes_sel.split("-"))
+    ini = date(anio, mes, 1)
+    fin_excl = date(anio + (mes == 12), mes % 12 + 1, 1)
+    ini_ant = date(anio - (mes == 1), (mes - 2) % 12 + 1, 1)
+
+    db = get_db()
+    filas = db.execute("""
+        SELECT s.id, s.referencia, s.tipo_embarque, s.estado, s.creado_por, s.creado_en, s.respondido_en,
+               s.operativo_asignado_id, op.nombre_operativo AS operativo,
+               co.id AS cotizacion_id, co.id_cotizacion, co.estatus AS cotizacion_estatus,
+               co.fecha_vencimiento AS cotizacion_fecha_vencimiento, ac.razon_social AS cliente_nombre,
+               EXISTS (SELECT 1 FROM crm_cotizacion_bookings cb WHERE cb.cotizacion_id = co.id) AS cotizacion_tiene_booking
+        FROM crm_solicitudes_maritimo_aereo s
+        LEFT JOIN catalogo_operativos op ON op.id = s.operativo_asignado_id
+        LEFT JOIN crm_cotizaciones co ON co.id = s.cotizacion_id
+        LEFT JOIN asignacion_de_clientes ac ON ac.folio = co.cliente_folio
+        WHERE ((s.creado_en AT TIME ZONE 'America/Mexico_City') >= %s AND (s.creado_en AT TIME ZONE 'America/Mexico_City') < %s)
+           OR s.estado IN ('Solicitud', 'En proceso')
+    """, (ini_ant, fin_excl)).fetchall()
+    operativos = _operativos_pricing_activos(db)
+    db.close()
+    filas = agregar_estatus_cotizacion_solicitudes(filas)
+    if tipo_sel:
+        filas = [f for f in filas if f["tipo_embarque"] == tipo_sel]
+    ahora = datetime.now(TZ_LOCAL)
+    for f in filas:
+        f["pendiente"] = f["estado"] in ("Solicitud", "En proceso")
+        f["horas_resp"] = (f["respondido_en"] - f["creado_en"]).total_seconds() / 3600 if f["respondido_en"] and f["creado_en"] else None
+        f["horas_abierta"] = (ahora - f["creado_en"]).total_seconds() / 3600 if f["creado_en"] else 0
+        f["dia"] = f["creado_en"].astimezone(TZ_LOCAL).date() if f["creado_en"] else None
+        f["operativo_txt"] = f["operativo"] or "Sin asignar"
+
+    def resumen(grupo):
+        cot = [f for f in grupo if f["estado"] == "Cotizado"]
+        horas = [f["horas_resp"] for f in cot if f["horas_resp"] is not None]
+        en24 = sum(1 for h in horas if h <= 24)
+        gan = sum(1 for f in grupo if f.get("cotizacion_estatus_actual") == "ganada")
+        return {
+            "asignadas": len(grupo),
+            "pendientes": sum(1 for f in grupo if f["pendiente"]),
+            "pend_24": sum(1 for f in grupo if f["pendiente"] and f["horas_abierta"] > 24),
+            "cotizadas": len(cot),
+            "rechazadas": sum(1 for f in grupo if f["estado"] == "Rechazada"),
+            "mediana": round(statistics.median(horas), 1) if horas else None,
+            "en24": en24, "pct24": round(en24 * 100 / len(cot)) if cot else None,
+            "maritimo": sum(1 for f in grupo if f["tipo_embarque"] == "Marítimo"),
+            "aereo": sum(1 for f in grupo if f["tipo_embarque"] == "Aéreo"),
+            "ganadas": gan,
+            "perdidas": sum(1 for f in grupo if f.get("cotizacion_estatus_actual") == "perdida"),
+            "cierre": round(gan * 100 / len(cot)) if cot else None,
+        }
+
+    def por_operativo(grupo):
+        nombres = sorted({f["operativo_txt"] for f in grupo}, key=lambda n: (n == "Sin asignar", n.lower()))
+        return [{"operativo": n, **resumen([f for f in grupo if f["operativo_txt"] == n])} for n in nombres]
+
+    del_mes = [f for f in filas if f["dia"] and ini <= f["dia"] < fin_excl]
+    del_ant = [f for f in filas if f["dia"] and ini_ant <= f["dia"] < ini]
+    pendientes = sorted([f for f in filas if f["pendiente"]], key=lambda f: f["creado_en"])
+    total_mes = resumen(del_mes)
+
+    rangos = [("Hasta 24 h", 0, 24), ("1 a 3 días", 24, 72), ("3 a 7 días", 72, 168), ("7 a 30 días", 168, 720), ("Más de 30 días", 720, 10 ** 9)]
+    antiguedad = [{"etiqueta": e, "n": sum(1 for f in pendientes if a < f["horas_abierta"] <= b or (a == 0 and f["horas_abierta"] <= b))} for e, a, b in rangos]
+    max_rango = max([r["n"] for r in antiguedad] + [1])
+    for r in antiguedad:
+        r["pct"] = round(r["n"] * 100 / max_rango)
+    cerrables = [f for f in pendientes if f.get("cotizacion_estatus_actual") in ("ganada", "perdida")]
+    for f in pendientes:
+        f["dias"] = int(f["horas_abierta"] // 24)
+
+    etiqueta_mes = {o["value"]: o["label"] for o in opciones_mes()}
+    return render_template(
+        "pricing_estatus_operativos.html",
+        meses_opciones=meses_opciones, mes_sel=mes_sel, tipo_sel=tipo_sel,
+        etiqueta_mes=etiqueta_mes.get(mes_sel, mes_sel), etiqueta_ant=etiqueta_mes.get(ini_ant.strftime("%Y-%m"), ""),
+        total_mes=total_mes, tabla_mes=por_operativo(del_mes), tabla_ant=[r for r in por_operativo(del_ant) if r["operativo"] != "Sin asignar"],
+        pendientes=pendientes, pendientes_sin_asignar=sum(1 for f in pendientes if not f["operativo_asignado_id"]),
+        pendientes_24=sum(1 for f in pendientes if f["horas_abierta"] > 24),
+        antiguedad=antiguedad, cerrables=cerrables, operativos=operativos,
+    )
+
+
+@app.route("/pricing/<int:solicitud_id>/asignar", methods=["POST"])
+@pricing_required
+def pricing_asignar_operativo(solicitud_id):
+    """Asigna (o quita) el operativo de una solicitud sin cambiar su estado:
+    para que lo pendiente tenga dueño antes de contestarse."""
+    raw = (request.form.get("operativo_asignado_id", "") or "").strip()
+    db = get_db()
+    validos = {o["id"] for o in _operativos_pricing_activos(db)}
+    operativo_id = int(raw) if raw.isdigit() and int(raw) in validos else None
+    db.execute("UPDATE crm_solicitudes_maritimo_aereo SET operativo_asignado_id = %s WHERE id = %s", (operativo_id, solicitud_id))
+    db.commit()
+    db.close()
+    flash("Operativo asignado." if operativo_id else "Se quitó el operativo asignado.")
+    destino = request.form.get("volver", "")
+    return redirect(destino if destino.startswith("/pricing") else url_for("pricing_estatus_operativos"))
+
+
 @app.route("/pricing/<int:solicitud_id>")
 @pricing_required
 def pricing_detalle(solicitud_id):

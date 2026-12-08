@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}CargoLink · Estatus de operativos{% endblock %}
+{% set active = "pricing_estatus" %}
+{% block extra_head %}
+<style>
+  main { max-width: 1400px; }
+  .eo-filtros { display: flex; flex-wrap: wrap; gap: .8rem 1.4rem; align-items: center; background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: .8rem 1.1rem; margin-bottom: 1.1rem; }
+  .eo-filtros label { display: flex; gap: .5rem; align-items: center; font-weight: 600; font-size: .9rem; }
+  .eo-filtros select { padding: .4rem .6rem; border: 1px solid var(--border); border-radius: 8px; font: inherit; font-weight: 500; }
+  .eo-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: .85rem; margin-bottom: 1.1rem; }
+  .eo-kpi { background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: .9rem 1.1rem; }
+  .eo-kpi .l { font-size: .72rem; font-weight: 700; letter-spacing: .06em; color: var(--ink-3); text-transform: uppercase; }
+  .eo-kpi .n { font-size: 2rem; font-weight: 800; line-height: 1.15; margin-top: .2rem; }
+  .eo-kpi .s { font-size: .8rem; color: var(--ink-3); margin-top: .15rem; }
+  .eo-kpi.alerta { background: #fff7ed; border-color: #fdba74; } .eo-kpi.alerta .l, .eo-kpi.alerta .s { color: #9a3412; }
+  .eo-kpi.grave { background: #fef2f2; border-color: #fca5a5; } .eo-kpi.grave .l, .eo-kpi.grave .s { color: #991b1b; }
+  .eo-card { background: #fff; border: 1px solid var(--border); border-radius: 12px; margin-bottom: 1.1rem; overflow: hidden; }
+  .eo-card h2 { margin: 0; font-size: 1.1rem; }
+  .eo-cab { padding: .9rem 1.1rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem; align-items: baseline; }
+  .eo-cab span { font-size: .8rem; color: var(--ink-3); }
+  .eo-scroll { overflow-x: auto; }
+  .eo-tabla { width: 100%; border-collapse: collapse; font-size: .88rem; }
+  .eo-tabla th { text-align: left; font-size: .75rem; color: var(--ink-2); background: #f8fafc; padding: .6rem .75rem; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .eo-tabla td { padding: .6rem .75rem; border-bottom: 1px solid #eef2f6; white-space: nowrap; }
+  .eo-tabla .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .eo-tabla tr.sin-asignar td { background: #fff7ed; color: #9a3412; }
+  .eo-barra { display: flex; align-items: center; gap: .5rem; }
+  .eo-barra .b { width: 110px; height: 8px; background: #e2e8f0; border-radius: 99px; overflow: hidden; }
+  .eo-barra .b i { display: block; height: 100%; background: #0284c7; }
+  .eo-barra .b i.bajo { background: #d97706; }
+  .eo-fila2 { display: flex; flex-wrap: wrap; gap: 1.1rem; margin-bottom: 1.1rem; }
+  .eo-fila2 > .eo-card { margin-bottom: 0; }
+  .eo-rango { display: grid; grid-template-columns: 110px 1fr 40px; gap: .6rem; align-items: center; font-size: .88rem; margin: .45rem 0; }
+  .eo-rango .b { height: 12px; background: #f1f5f9; border-radius: 99px; overflow: hidden; }
+  .eo-rango .b i { display: block; height: 100%; border-radius: 99px; }
+  .eo-nota { margin: .8rem 0 0; background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: .7rem .9rem; font-size: .85rem; }
+  .eo-asignar { display: flex; gap: .4rem; align-items: center; }
+  .eo-asignar select { font: inherit; font-size: .8rem; padding: .3rem .45rem; border: 1px solid var(--border); border-radius: 7px; }
+  .eo-dias { font-weight: 700; }
+  .eo-dias.rojo { color: #991b1b; } .eo-dias.ambar { color: #b45309; }
+  .eo-chip { display: inline-block; font-size: .68rem; font-weight: 700; padding: .1rem .45rem; border-radius: 99px; background: #e2e8f0; color: #334155; text-transform: uppercase; }
+  .eo-chip.perdida { background: var(--danger-wash); color: var(--danger-dark); } .eo-chip.ganada { background: var(--ok-wash); color: var(--ok); }
+</style>
+{% endblock %}
+{% block content %}
+<h1 style="margin: 0 0 .2rem;">Estatus de operativos</h1>
+<p class="hint" style="margin: 0 0 1rem;">Carga, tiempos de respuesta y estados de las solicitudes Marítimo / Aéreo por operativo asignado.</p>
+
+<form method="get" class="eo-filtros">
+  {% if request.args.get('panel') %}<input type="hidden" name="panel" value="{{ request.args.get('panel') }}">{% endif %}
+  <label>Mes
+    <select name="mes" onchange="this.form.submit()">
+      {% for o in meses_opciones %}<option value="{{ o.value }}" {{ 'selected' if o.value == mes_sel else '' }}>{{ o.label }}</option>{% endfor %}
+    </select></label>
+  <label>Tipo
+    <select name="tipo" onchange="this.form.submit()">
+      <option value="">Todos</option>
+      {% for t in ("Marítimo", "Aéreo") %}<option value="{{ t }}" {{ 'selected' if t == tipo_sel else '' }}>{{ t }}</option>{% endfor %}
+    </select></label>
+  <noscript><button type="submit" class="btn small">Aplicar</button></noscript>
+</form>
+
+{% set mas_antigua = pendientes[0] if pendientes else none %}
+<section class="eo-kpis">
+  <div class="eo-kpi {{ 'alerta' if pendientes_sin_asignar else '' }}"><div class="l">Pendientes sin asignar</div><div class="n">{{ pendientes_sin_asignar }}</div><div class="s">de {{ pendientes|length }} pendientes · {{ pendientes_24 }} con más de 24 h</div></div>
+  <div class="eo-kpi {{ 'grave' if mas_antigua and mas_antigua.dias > 7 else '' }}"><div class="l">La más antigua</div><div class="n">{{ (mas_antigua.dias ~ ' días') if mas_antigua else '—' }}</div><div class="s">{{ (mas_antigua.referencia ~ ' · ' ~ mas_antigua.creado_en|hora_mx('%d/%m/%Y')) if mas_antigua else 'Sin pendientes' }}</div></div>
+  <div class="eo-kpi"><div class="l">Respuesta (mediana)</div><div class="n">{{ (total_mes.mediana|round|int ~ ' h') if total_mes.mediana is not none else '—' }}</div><div class="s">De solicitud a cotización · {{ etiqueta_mes }}</div></div>
+  <div class="eo-kpi"><div class="l">Contestadas en 24 h</div><div class="n">{{ (total_mes.pct24 ~ '%') if total_mes.pct24 is not none else '—' }}</div><div class="s">{{ total_mes.en24 }} de {{ total_mes.cotizadas }} cotizadas · {{ etiqueta_mes }}</div></div>
+  <div class="eo-kpi"><div class="l">Rechazadas</div><div class="n">{{ total_mes.rechazadas }}</div><div class="s">{{ etiqueta_mes }}</div></div>
+</section>
+
+<section class="eo-card">
+  <div class="eo-cab"><h2>Carga y estados por operativo</h2><span>Solicitudes creadas en {{ etiqueta_mes }}{{ (' · ' ~ tipo_sel) if tipo_sel else '' }}</span></div>
+  <div class="eo-scroll">
+  <table class="eo-tabla">
+    <thead><tr><th>Operativo</th><th class="num">Asignadas</th><th class="num">Pendientes</th><th class="num">Cotizadas</th><th class="num">Rechazadas</th><th class="num">Respuesta mediana</th><th>Contestadas en 24 h</th><th class="num">Marítimo / Aéreo</th><th class="num">Ganadas</th><th class="num">Perdidas</th></tr></thead>
+    <tbody>
+      {% for r in tabla_mes %}
+      <tr class="{{ 'sin-asignar' if r.operativo == 'Sin asignar' else '' }}">
+        <td style="font-weight: 600;">{{ r.operativo }}</td>
+        <td class="num">{{ r.asignadas }}</td>
+        <td class="num" style="{{ 'font-weight:700' if r.pendientes else '' }}">{{ r.pendientes }}</td>
+        <td class="num">{{ r.cotizadas or '—' }}</td>
+        <td class="num">{{ r.rechazadas or '—' }}</td>
+        <td class="num">{{ (r.mediana ~ ' h') if r.mediana is not none else '—' }}</td>
+        <td>{% if r.pct24 is not none %}<div class="eo-barra"><div class="b"><i class="{{ 'bajo' if r.pct24 < 50 else '' }}" style="width: {{ r.pct24 }}%"></i></div><span>{{ r.en24 }} de {{ r.cotizadas }} · {{ r.pct24 }}%</span></div>{% elif r.pend_24 %}{{ r.pend_24 }} llevan más de 24 h{% else %}—{% endif %}</td>
+        <td class="num">{{ r.maritimo }} / {{ r.aereo }}</td>
+        <td class="num">{{ r.ganadas or '—' }}</td>
+        <td class="num">{{ r.perdidas or '—' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="10" class="hint">Sin solicitudes en {{ etiqueta_mes }}.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<div class="eo-fila2">
+  <section class="eo-card" style="flex: 1 1 380px; min-width: 0; padding: .9rem 1.1rem;">
+    <h2>Antigüedad de lo pendiente</h2>
+    <p class="hint" style="margin: .3rem 0 .6rem; font-size: .82rem;">Las {{ pendientes|length }} solicitudes sin cotizar, de cualquier mes.</p>
+    {% set colores = ['#0284c7', '#d97706', '#d97706', '#b91c1c', '#7f1d1d'] %}
+    {% for r in antiguedad %}
+    <div class="eo-rango"><span>{{ r.etiqueta }}</span><div class="b"><i style="width: {{ r.pct }}%; background: {{ colores[loop.index0] }};"></i></div><b class="num">{{ r.n }}</b></div>
+    {% endfor %}
+    {% if cerrables %}
+    <div class="eo-nota"><b>{{ cerrables|length }} ya no requieren respuesta:</b> su cotización está
+      {{ cerrables|selectattr('cotizacion_estatus_actual', 'equalto', 'perdida')|list|length }} perdida(s) y
+      {{ cerrables|selectattr('cotizacion_estatus_actual', 'equalto', 'ganada')|list|length }} ganada(s).
+      Aparecen marcadas en la lista de la derecha; contéstalas o recházalas desde su detalle.</div>
+    {% endif %}
+  </section>
+
+  <section class="eo-card" style="flex: 2 1 560px; min-width: 0;">
+    <div class="eo-cab"><h2>Pendientes por antigüedad</h2><span>Las más antiguas primero · asigna un operativo para que tengan dueño</span></div>
+    <div class="eo-scroll" style="max-height: 460px; overflow-y: auto;">
+    <table class="eo-tabla">
+      <thead><tr><th>Referencia</th><th>Tipo</th><th>Solicitó</th><th class="num">Antigüedad</th><th>Cotización</th><th>Operativo</th></tr></thead>
+      <tbody>
+        {% for f in pendientes %}
+        <tr>
+          <td><a href="{{ url_for('pricing_detalle', solicitud_id=f.id) }}" style="font-weight: 600;">{{ f.referencia or ('#' ~ f.id) }}</a>{% if f.cliente_nombre %}<br><small class="hint">{{ f.cliente_nombre }}</small>{% endif %}</td>
+          <td>{{ f.tipo_embarque or '—' }}</td>
+          <td>{{ f.creado_por or '—' }}</td>
+          <td class="num"><span class="eo-dias {{ 'rojo' if f.dias > 7 else ('ambar' if f.horas_abierta > 24 else '') }}">{{ (f.dias ~ ' d') if f.dias else ((f.horas_abierta|round|int) ~ ' h') }}</span></td>
+          <td>{% if f.cotizacion_estatus_actual %}<span class="eo-chip {{ f.cotizacion_estatus_actual }}">{{ f.cotizacion_estatus_actual }}</span>{% else %}—{% endif %}</td>
+          <td>
+            <form method="post" action="{{ url_for('pricing_asignar_operativo', solicitud_id=f.id) }}" class="eo-asignar">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="volver" value="{{ request.full_path }}">
+              <select name="operativo_asignado_id" aria-label="Operativo de {{ f.referencia }}" onchange="this.form.submit()">
+                <option value="">Sin asignar</option>
+                {% for o in operativos %}<option value="{{ o.id }}" {{ 'selected' if o.id == f.operativo_asignado_id else '' }}>{{ o.nombre_operativo }}</option>{% endfor %}
+              </select>
+              <noscript><button type="submit" class="btn small">Guardar</button></noscript>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="hint">No hay solicitudes pendientes.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+
+<section class="eo-card">
+  <div class="eo-cab"><h2>Mes anterior: {{ etiqueta_ant }}</h2><span>Para comparar ritmo y resultado · tasa de cierre = ganadas ÷ cotizadas</span></div>
+  <div class="eo-scroll">
+  <table class="eo-tabla">
+    <thead><tr><th>Operativo</th><th class="num">Asignadas</th><th class="num">Cotizadas</th><th class="num">Respuesta mediana</th><th class="num">Contestadas en 24 h</th><th class="num">Ganadas</th><th class="num">Perdidas</th><th class="num">Tasa de cierre</th></tr></thead>
+    <tbody>
+      {% for r in tabla_ant %}
+      <tr><td style="font-weight: 600;">{{ r.operativo }}</td><td class="num">{{ r.asignadas }}</td><td class="num">{{ r.cotizadas }}</td>
+        <td class="num">{{ (r.mediana ~ ' h') if r.mediana is not none else '—' }}</td><td class="num">{{ (r.pct24 ~ '%') if r.pct24 is not none else '—' }}</td>
+        <td class="num">{{ r.ganadas }}</td><td class="num">{{ r.perdidas }}</td><td class="num">{{ (r.cierre ~ '%') if r.cierre is not none else '—' }}</td></tr>
+      {% else %}
+      <tr><td colspan="8" class="hint">Sin solicitudes asignadas en {{ etiqueta_ant }}.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+{% endblock %}
