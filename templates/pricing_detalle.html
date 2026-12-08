@@ -117,18 +117,20 @@
             </div>
 
             <div class="campo">
-              <label>Estado</label>
-              <select name="estado" id="pd-estado" required onchange="
-                document.getElementById('pd-enviar').disabled = !this.value;
-                document.getElementById('pd-respuesta').rows = this.value === 'Cotizado' ? 10 : 5;
-              ">
-                {% if fila.estado not in estados %}
-                <option value="" disabled selected>Selecciona Cotizado o Rechazada...</option>
-                {% endif %}
-                {% for opcion in estados %}
-                <option value="{{ opcion }}" {{ 'selected' if opcion == fila.estado else '' }}>{{ opcion }}</option>
-                {% endfor %}
-              </select>
+              <label for="pd-estado">Estado</label>
+              <div style="display: flex; gap: .5rem; align-items: center;">
+                <select name="estado" id="pd-estado" required style="flex: 1; min-width: 0;" onchange="
+                  document.getElementById('pd-enviar').disabled = !(this.value === 'Cotizado' || this.value === 'Rechazada');
+                  document.getElementById('pd-guardar-estado').disabled = (this.value === '{{ fila.estado }}');
+                  document.getElementById('pd-respuesta').rows = this.value === 'Cotizado' ? 10 : 5;
+                ">
+                  {% for opcion in estados_todos %}
+                  <option value="{{ opcion }}" {{ 'selected' if opcion == fila.estado else '' }}>{{ opcion }}</option>
+                  {% endfor %}
+                </select>
+                {# Guarda solo el estado (sin escribir respuesta). #}
+                <button type="submit" id="pd-guardar-estado" class="small secondary" formaction="{{ url_for('pricing_cambiar_estado', solicitud_id=fila.id) }}" formnovalidate disabled style="white-space: nowrap;">Guardar estado</button>
+              </div>
             </div>
 
             <div class="campo">

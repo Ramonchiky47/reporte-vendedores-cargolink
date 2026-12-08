@@ -12282,6 +12282,39 @@ def pricing_asignar_operativo(solicitud_id):
     return redirect(destino if destino.startswith("/pricing") else url_for("pricing_estatus_operativos"))
 
 
+@app.route("/pricing/<int:solicitud_id>/estado", methods=["POST"])
+@pricing_required
+def pricing_cambiar_estado(solicitud_id):
+    """Cambia solo el estado de la solicitud (sin escribir respuesta) desde
+    el detalle. Al pasar a Cotizado/Rechazada registra quién y cuándo (si no
+    lo tenía); al regresarla a Solicitud/En proceso limpia esa fecha para que
+    vuelva a contar como pendiente en Estatus de operativos."""
+    estado = (request.form.get("estado", "") or "").strip()
+    destino = request.form.get("volver", "")
+    destino = destino if destino.startswith("/pricing") else url_for("pricing_detalle", solicitud_id=solicitud_id)
+    if estado not in ESTADOS_SOLICITUD_PRICING:
+        flash("Elige un estado válido.")
+        return redirect(destino)
+    db = get_db()
+    if estado in ESTADOS_FINALES_PRICING:
+        db.execute("""
+            UPDATE crm_solicitudes_maritimo_aereo
+            SET estado = %s,
+                respondido_en = CASE WHEN estado IN ('Cotizado', 'Rechazada') AND respondido_en IS NOT NULL THEN respondido_en ELSE now() END,
+                respondido_por = CASE WHEN estado IN ('Cotizado', 'Rechazada') AND respondido_por IS NOT NULL THEN respondido_por ELSE %s END
+            WHERE id = %s
+        """, (estado, session.get("usuario", ""), solicitud_id))
+    else:
+        db.execute(
+            "UPDATE crm_solicitudes_maritimo_aereo SET estado = %s, respondido_en = NULL WHERE id = %s",
+            (estado, solicitud_id),
+        )
+    db.commit()
+    db.close()
+    flash(f"Estado cambiado a {estado}.")
+    return redirect(destino)
+
+
 @app.route("/pricing/asignar-varias", methods=["POST"])
 @pricing_required
 def pricing_asignar_operativo_varias():
@@ -12349,7 +12382,7 @@ def pricing_detalle(solicitud_id):
     """, (solicitud_id,)).fetchall()
     db.close()
     return render_template(
-        "pricing_detalle.html", fila=fila, estados=ESTADOS_FINALES_PRICING, operativos=operativos,
+        "pricing_detalle.html", fila=fila, estados=ESTADOS_FINALES_PRICING, estados_todos=ESTADOS_SOLICITUD_PRICING, operativos=operativos,
         respuestas=respuestas,
     )
 
