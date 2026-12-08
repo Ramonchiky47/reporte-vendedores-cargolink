@@ -117,6 +117,8 @@
     });
     document.getElementById('tb-aviso-filtro').hidden = !filtro;
     document.getElementById('tb-aviso-texto').textContent = etiqueta;
+    // La bandeja puede reaccionar al filtro (p. ej. paginar y contar).
+    if (typeof window.despuesDeFiltrar === 'function') window.despuesDeFiltrar();
   }
   document.querySelectorAll('.tb-kpi').forEach(function (b) {
     b.addEventListener('click', function () {

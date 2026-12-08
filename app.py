@@ -12151,6 +12151,89 @@ def pricing():
     )
 
 
+@app.route("/pricing/exportar", methods=["POST"])
+@pricing_required
+def pricing_exportar():
+    """Excel de las solicitudes Marítimo / Aéreo que el usuario está viendo
+    en la bandeja de Pricing con sus filtros (mes, solicitante, tarjeta o
+    estatus): la página manda los ids de las filas filtradas, de todas las
+    hojas."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    ids = [int(x) for x in (request.form.get("ids", "") or "").split(",") if x.strip().isdigit()][:5000]
+    if not ids:
+        flash("No hay solicitudes para exportar con los filtros actuales.")
+        return redirect(url_for("pricing"))
+    db = get_db()
+    filas = db.execute("""
+        SELECT s.id, s.referencia, s.tipo_embarque, s.estado, s.creado_por, s.creado_en, s.respondido_en, s.respondido_por,
+               s.importacion_exportacion, s.pais_origen, s.pais_destino, s.puerto_carga, s.puerto_descarga,
+               op.nombre_operativo AS operativo,
+               co.id AS cotizacion_id, co.id_cotizacion, co.estatus AS cotizacion_estatus,
+               co.fecha_vencimiento AS cotizacion_fecha_vencimiento, ac.razon_social AS cliente_nombre,
+               EXISTS (SELECT 1 FROM crm_cotizacion_bookings cb WHERE cb.cotizacion_id = co.id) AS cotizacion_tiene_booking
+        FROM crm_solicitudes_maritimo_aereo s
+        LEFT JOIN catalogo_operativos op ON op.id = s.operativo_asignado_id
+        LEFT JOIN crm_cotizaciones co ON co.id = s.cotizacion_id
+        LEFT JOIN asignacion_de_clientes ac ON ac.folio = co.cliente_folio
+        WHERE s.id = ANY(%s)
+        ORDER BY (s.estado IN ('Solicitud', 'En proceso')) DESC, s.creado_en DESC
+    """, (ids,)).fetchall()
+    db.close()
+    filas = agregar_estatus_cotizacion_solicitudes(filas)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Pricing Marítimo-Aéreo"
+    encabezados = [
+        "Referencia", "Cotización", "Cliente", "Tipo", "Impo / Expo", "Origen", "Destino", "Solicitó",
+        "Fecha de solicitud", "Operativo asignado", "Estado", "Respondió", "Fecha de respuesta",
+        "Horas de respuesta", "Estatus de la cotización",
+    ]
+    ws.append(encabezados)
+    for c in ws[1]:
+        c.font = Font(bold=True, color="FFFFFF")
+        c.fill = PatternFill("solid", fgColor="111827")
+        c.alignment = Alignment(vertical="center", wrap_text=True)
+    estatus_txt = {"vigente": "Vigente", "vencido": "Vencido", "ganada": "Ganada", "perdida": "Perdida"}
+
+    def fecha_local(v):
+        return v.astimezone(TZ_LOCAL).replace(tzinfo=None) if v else None
+
+    for f in filas:
+        horas = round((f["respondido_en"] - f["creado_en"]).total_seconds() / 3600, 1) if f["respondido_en"] and f["creado_en"] else None
+        ws.append([
+            f["referencia"], f["id_cotizacion"], f["cliente_nombre"], f["tipo_embarque"], f["importacion_exportacion"],
+            " · ".join(x for x in (f["puerto_carga"], f["pais_origen"]) if x) or None,
+            " · ".join(x for x in (f["puerto_descarga"], f["pais_destino"]) if x) or None,
+            nombre_usuario(f["creado_por"]) if f["creado_por"] else None,
+            fecha_local(f["creado_en"]), f["operativo"] or "Sin asignar", f["estado"],
+            nombre_usuario(f["respondido_por"]) if f["respondido_por"] else None,
+            fecha_local(f["respondido_en"]), horas,
+            estatus_txt.get(f.get("cotizacion_estatus_actual"), "Sin cotización"),
+        ])
+    for fila in ws.iter_rows(min_row=2):
+        for idx in (8, 12):
+            if fila[idx].value:
+                fila[idx].number_format = "dd/mm/yyyy hh:mm"
+    anchos = [12, 15, 34, 10, 12, 26, 26, 22, 17, 20, 12, 22, 17, 11, 16]
+    for i, w in enumerate(anchos, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    buffer.seek(0)
+    mes = (request.form.get("mes", "") or "").strip()[:7]
+    return send_file(
+        buffer, as_attachment=True,
+        download_name=f"Pricing_Maritimo_Aereo_{mes or datetime.now(TZ_LOCAL).strftime('%Y-%m')}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
 def _operativos_pricing_activos(db, incluir_id=None):
     return db.execute("""
         SELECT co.id, co.nombre_operativo
