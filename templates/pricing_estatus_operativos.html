@@ -136,12 +136,13 @@
     </form>
     <div class="eo-scroll" style="max-height: 460px; overflow-y: auto;">
     <table class="eo-tabla" id="eo-tabla-pend">
-      <thead><tr><th style="width: 36px;"><input type="checkbox" id="eo-todas" aria-label="Seleccionar todas"></th><th>Referencia</th><th>Tipo</th><th>Solicitó</th><th class="num">Antigüedad</th><th>Cotización</th><th>Operativo</th></tr></thead>
+      <thead><tr><th style="width: 36px;"><input type="checkbox" id="eo-todas" aria-label="Seleccionar todas"></th><th>Referencia</th><th>Fecha de solicitud</th><th>Tipo</th><th>Solicitó</th><th class="num">Antigüedad</th><th>Cotización</th><th>Operativo</th></tr></thead>
       <tbody>
         {% for f in pendientes %}
         <tr class="eo-sel-fila">
           <td><input type="checkbox" name="solicitud_id" value="{{ f.id }}" form="eo-form-varias" class="eo-check" aria-label="Seleccionar {{ f.referencia }}"></td>
           <td><a href="{{ url_for('pricing_detalle', solicitud_id=f.id) }}" style="font-weight: 600;">{{ f.referencia or ('#' ~ f.id) }}</a>{% if f.cliente_nombre %}<br><small class="hint">{{ f.cliente_nombre }}</small>{% endif %}</td>
+          <td>{{ f.creado_en|hora_mx('%d/%m/%Y') }}<br><small class="hint">{{ f.creado_en|hora_mx('%H:%M') }}</small></td>
           <td>{{ f.tipo_embarque or '—' }}</td>
           <td>{{ f.creado_por or '—' }}</td>
           <td class="num"><span class="eo-dias {{ 'rojo' if f.dias > 7 else ('ambar' if f.horas_abierta > 24 else '') }}">{{ (f.dias ~ ' d') if f.dias else ((f.horas_abierta|round|int) ~ ' h') }}</span></td>
@@ -159,7 +160,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="7" class="hint">No hay solicitudes pendientes.</td></tr>
+        <tr><td colspan="8" class="hint">No hay solicitudes pendientes.</td></tr>
         {% endfor %}
       </tbody>
     </table>
